@@ -1,0 +1,3 @@
+# Lets the signed-in user set the colours of these two keyboards
+KERNEL=="hidraw*", ATTRS{idVendor}=="1038", ATTRS{idProduct}=="1122", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1038", ATTRS{idProduct}=="161a", TAG+="uaccess"

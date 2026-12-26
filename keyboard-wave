@@ -1,0 +1,138 @@
+#!/usr/bin/python3 -I
+"""Moves a colour wave across the MSI laptop keyboard and the SteelSeries Apex 3."""
+import fcntl
+import glob
+import math
+import os
+import sys
+import time
+
+# Change these to taste
+PALETTE = [
+    (128, 0, 255), (255, 0, 140), (255, 70, 0), (255, 0, 140),
+    (128, 0, 255), (0, 90, 255), (0, 255, 200), (0, 90, 255),
+]
+SECONDS_PER_LOOP = 12
+FPS = 20
+
+VENDOR = "00001038"
+LAPTOP = ("00001122", ":1.0")
+APEX_3 = ("0000161A", ":1.3")
+APEX_3_ZONES = 10
+APEX_3_BRIGHTNESS = 100
+RETRY_SECONDS = 3
+
+LAPTOP_REPORT_SIZE = 525
+LAPTOP_KEYS_PER_REPORT = 64
+HIDIOCSFEATURE = (3 << 30) | (LAPTOP_REPORT_SIZE << 16) | (ord("H") << 8) | 0x06
+
+# Key code: (column, row), from OpenRGB's MSI laptop layout (GPL-2.0-or-later)
+LAPTOP_KEYS = {
+    0x29: (0, 0), 0x3A: (2, 0), 0x3B: (3, 0), 0x3C: (4, 0), 0x3D: (5, 0), 0x3E: (7, 0),
+    0x3F: (8, 0), 0x40: (9, 0), 0x41: (10, 0), 0x42: (12, 0), 0x43: (13, 0), 0x44: (14, 0),
+    0x45: (15, 0), 0x46: (16, 0), 0x47: (17, 0), 0x66: (22, 0), 0x35: (0, 1), 0x1E: (1, 1),
+    0x1F: (2, 1), 0x20: (3, 1), 0x21: (4, 1), 0x22: (5, 1), 0x23: (6, 1), 0x24: (7, 1),
+    0x25: (8, 1), 0x26: (9, 1), 0x27: (10, 1), 0x2D: (11, 1), 0x2E: (12, 1), 0x2A: (13, 1),
+    0x49: (15, 1), 0x4B: (16, 1), 0x53: (18, 1), 0x54: (19, 1), 0x55: (20, 1), 0x56: (21, 1),
+    0x2B: (0, 2), 0x14: (1, 2), 0x1A: (2, 2), 0x08: (3, 2), 0x15: (4, 2), 0x17: (5, 2),
+    0x1C: (6, 2), 0x18: (7, 2), 0x0C: (8, 2), 0x12: (9, 2), 0x13: (10, 2), 0x2F: (11, 2),
+    0x30: (12, 2), 0x31: (13, 2), 0x4C: (15, 2), 0x4E: (16, 2), 0x5F: (18, 2), 0x60: (19, 2),
+    0x61: (20, 2), 0x57: (21, 2), 0x39: (0, 3), 0x04: (1, 3), 0x16: (2, 3), 0x07: (3, 3),
+    0x09: (4, 3), 0x0A: (5, 3), 0x0B: (6, 3), 0x0D: (7, 3), 0x0E: (8, 3), 0x0F: (9, 3),
+    0x33: (10, 3), 0x34: (11, 3), 0x28: (12, 3), 0x5C: (18, 3), 0x5D: (19, 3), 0x5E: (20, 3),
+    0xE1: (0, 4), 0x1D: (1, 4), 0x1B: (2, 4), 0x06: (3, 4), 0x19: (4, 4), 0x05: (5, 4),
+    0x11: (6, 4), 0x10: (7, 4), 0x36: (8, 4), 0x37: (9, 4), 0x38: (10, 4), 0xE5: (11, 4),
+    0x52: (16, 4), 0x59: (18, 4), 0x5A: (19, 4), 0x5B: (20, 4), 0x58: (21, 4), 0xE0: (0, 5),
+    0xE3: (1, 5), 0xE2: (2, 5), 0x2C: (6, 5), 0xE6: (10, 5), 0xE4: (11, 5), 0xF0: (12, 5),
+    0x50: (14, 5), 0x51: (15, 5), 0x4F: (16, 5), 0x62: (18, 5), 0x63: (20, 5), 0x64: (11, 3),
+}
+
+
+def color_at(position):
+    """Returns the palette colour at a position, where 1.0 is one full loop."""
+    scaled = (position % 1.0) * len(PALETTE)
+    index = int(scaled)
+    blend = (1 - math.cos((scaled - index) * math.pi)) / 2
+    start, end = PALETTE[index % len(PALETTE)], PALETTE[(index + 1) % len(PALETTE)]
+    return [round(a + (b - a) * blend) for a, b in zip(start, end)]
+
+
+def find_keyboard(product, interface):
+    """Returns the keyboard's device path, or None if it isn't connected."""
+    for path in glob.glob("/sys/class/hidraw/hidraw*"):
+        try:
+            with open(path + "/device/uevent") as uevent:
+                matches = f"{VENDOR}:{product}" in uevent.read().upper()
+        except OSError:
+            continue
+        if matches and interface in os.path.realpath(path + "/device"):
+            return "/dev/" + os.path.basename(path)
+    return None
+
+
+def draw_laptop(fd, phase):
+    keys = list(LAPTOP_KEYS.items())
+    for i in range(0, len(keys), LAPTOP_KEYS_PER_REPORT):
+        report = bytearray([0x00, 0x0C, 0x00, 0x66, 0x00])
+        for code, (column, row) in keys[i:i + LAPTOP_KEYS_PER_REPORT]:
+            report += bytes([code, *color_at(phase - column / 34 - row / 60)])
+        while len(report) < 5 + LAPTOP_KEYS_PER_REPORT * 4:
+            report += b"\xff\x00\x00\x00"
+        report += bytes(LAPTOP_REPORT_SIZE - len(report))
+        fcntl.ioctl(fd, HIDIOCSFEATURE, report)
+
+
+def start_apex(fd):
+    os.write(fd, bytes([0x00, 0x0A, 0x00, APEX_3_BRIGHTNESS]) + bytes(29))
+
+
+def draw_apex(fd, phase):
+    colors = [c for zone in range(APEX_3_ZONES) for c in color_at(phase - zone / 15)]
+    os.write(fd, bytes([0x00, 0x0B, 0x00, *colors]))
+
+
+def check():
+    """Returns 0 if every connected keyboard can be used, 1 if one can't."""
+    result = 0
+    for name, keyboard in (("MSI laptop keyboard", LAPTOP), ("SteelSeries Apex 3", APEX_3)):
+        device = find_keyboard(*keyboard)
+        if device is None:
+            print(f"{name}: not connected")
+        elif os.access(device, os.R_OK | os.W_OK):
+            print(f"{name}: ready")
+        else:
+            print(f"{name}: no access")
+            result = 1
+    return result
+
+
+def main():
+    keyboards = [
+        {"id": LAPTOP, "start": None, "draw": draw_laptop, "fd": None, "retry": 0},
+        {"id": APEX_3, "start": start_apex, "draw": draw_apex, "fd": None, "retry": 0},
+    ]
+    while True:
+        now = time.monotonic()
+        for keyboard in keyboards:
+            try:
+                if keyboard["fd"] is None:
+                    if now < keyboard["retry"]:
+                        continue
+                    keyboard["retry"] = now + RETRY_SECONDS
+                    device = find_keyboard(*keyboard["id"])
+                    if device is None:
+                        continue
+                    keyboard["fd"] = os.open(device, os.O_RDWR)
+                    if keyboard["start"]:
+                        keyboard["start"](keyboard["fd"])
+                keyboard["draw"](keyboard["fd"], now / SECONDS_PER_LOOP)
+            except OSError:
+                # Unplugged or asleep: close it and look for it again
+                if keyboard["fd"] is not None:
+                    os.close(keyboard["fd"])
+                    keyboard["fd"] = None
+        time.sleep(max(0, 1 / FPS - (time.monotonic() - now)))
+
+
+if __name__ == "__main__":
+    sys.exit(check() if sys.argv[1:] == ["--check"] else main())

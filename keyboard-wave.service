@@ -1,0 +1,13 @@
+[Unit]
+Description=Colour wave on both keyboards
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=%h/.local/bin/keyboard-wave
+Restart=on-failure
+RestartSec=5
+Nice=10
+
+[Install]
+WantedBy=graphical-session.target

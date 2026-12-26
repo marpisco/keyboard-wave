@@ -1,0 +1,27 @@
+diff --git a/Controllers/MSILaptopController/MSILaptopControllerDetect.cpp b/Controllers/MSILaptopController/MSILaptopControllerDetect.cpp
+index 44f3636..1302ca1 100644
+--- a/Controllers/MSILaptopController/MSILaptopControllerDetect.cpp
++++ b/Controllers/MSILaptopController/MSILaptopControllerDetect.cpp
+@@ -333,6 +333,22 @@ static const msi_laptop_led msi_ge68hx_alc_leds[] =
+ 
+ static const MSILaptopModel msi_laptop_models[] =
+ {
++    {
++        "Micro-Star International Co., Ltd.",
++        "GP75 Leopard 10SDK",
++
++        /* Keyboard layout (same SteelSeries KLC keyboard, 1038:1122) */
++        msi_raider_a18_klc_leds,
++        MSI_LAPTOP_ARRAY_SIZE(msi_raider_a18_klc_leds),
++        MSI_LAPTOP_KLC_MATRIX_HEIGHT,
++        MSI_LAPTOP_KLC_MATRIX_WIDTH,
++        (const unsigned int*)msi_raider_a18_klc_matrix_map,
++
++        /* No lightbar */
++        nullptr,
++        0,
++        0,
++    },
+     {
+         "Micro-Star International Co., Ltd.",
+         "Raider A18 HX A9WJG",
